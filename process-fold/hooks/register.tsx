@@ -250,7 +250,9 @@ export const register: Register = on => {
     if (e.surface !== 'terminal' || (await read($, mode)) === 'show') return next(e)
     // A line of air above and below, so it stands apart from the chat and the controls.
     const { Box } = $.ui.resolve(e)
-    return <Box flexDirection="column" marginY={1}>{await next({ ...e, props: { ...e.props, word: 'Working' } })}</Box>
+    // Told it is responding, the line leaves out the thinking part ("thinking", "thought for
+    // 2s") and keeps the time and the tokens.
+    return <Box flexDirection="column" marginY={1}>{await next({ ...e, props: { ...e.props, word: 'Working', mode: e.props.mode === 'thinking' ? 'responding' : e.props.mode } })}</Box>
   })
 
   // The line closing a turn ("Worked for 12s · done 2:01 PM") is left out; one empty row
