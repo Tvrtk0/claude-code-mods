@@ -1,0 +1,9 @@
+{
+  "name": "process-fold",
+  "version": "1.0.0",
+  "description": "Calm terminal: while Claude works only 'Working' and the plan show; a finished answer leads with its status, headings as labels, your prompt and what is yours to do in cards.",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Tvrtk0"
+  }
+}

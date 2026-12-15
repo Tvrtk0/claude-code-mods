@@ -8,14 +8,13 @@ let terminal: string | null = null
 let home: string | null = null
 let state: Record<string, unknown> = {}
 
-const BRIEF = `Herdr shows the person a progress panel for this request.
-- If the request needs more than about three tool calls, call mcp__plan-steps__steps before the first other tool with 2 to 8 short steps in the language the person writes in. Name outcomes, not tools ("Find where the header is drawn", not "Run grep"). Exactly one step is "active".
-- Call it again whenever a step ends: mark it "done" (or "failed") with "result", one short line of what it found or changed, and mark the next one "active". Rewrite the list if the plan changes.
-- When work that had steps is finished, mark the last step done, then call mcp__plan-steps__wrap_up once, just before your final reply: 1 to 5 short lines of what was done (in the person's language), whether it was tested, and anything the person must do or decide.
-- A plain answer that leaves the person something to decide or do (a choice, a check, a step only they can take): call mcp__plan-steps__wrap_up anyway, just before the reply, with "done" as one line of the answer, "tested" "n/a", and "for_you" saying what is theirs. No steps needed.
-- In wrap_up, "next" holds 1 to 3 likely next steps the person may want, most likely first: short, imperative, in their language and words ("Commit and push", "Test it in the app"). Never start one on your own. An option is text the person will send as their next prompt: something you can do for them, or, for a step only they can take in the prompt, the exact command itself ("/reload-plugins"), never a sentence asking you to do what you cannot.
-- A reply of just a number (or "2", "ajd 2", "nastavi s 2") picks that option from your last wrap_up's "next".
-- For a plain answer with nothing left for the person, call neither.`
+// Read once, in the system prompt (prompt.compose, cached), not beside every prompt.
+const BRIEF = `Herdr shows the person a side panel for each request.
+- Work of more than about three tool calls: before the first other tool, call mcp__plan-steps__steps with 2 to 8 short steps in the person's language, named as outcomes, exactly one "active". When a step ends, call it again: that step "done" or "failed" with a one-line "result", the next one "active".
+- Just before the final reply of finished work, or of an answer that leaves the person something to decide or do, call mcp__plan-steps__wrap_up once: 1 to 5 short lines of what was done, whether it was tested, "for_you" if something is theirs, and "next": 1 to 3 real next moves worth a click (try it on a case, fix what you flagged, the natural follow-up), never filler. Housekeeping (reload, commit, push) only once the work is finished and tested, at most one. A step only the person can take in the prompt is the exact command ("/reload-plugins"). Never start an option yourself.
+- A reply of just a number ("2", "ajd 2") picks that option from your last "next".
+- A plain answer with nothing left for the person: call neither.
+- Something left unresolved past this answer (work not verified end to end, a deploy or merge not confirmed, something you owe the person, a decision they still have to make): add it with mcp__plan-steps__open_items, one short line each. Close it with the same tool, by id, the moment it is resolved. The list lives across requests, so keep it true: never leave a resolved item open.`
 
 async function save($: EngineInterface, patch: Record<string, unknown>) {
   state = { ...state, ...patch }
@@ -30,6 +29,26 @@ const STEP = {
     result: { type: 'string', description: 'For a done or failed step: one short line of what it found or changed' },
   },
   required: ['title', 'status'],
+}
+
+// What stays open across requests, until Claude closes it: { id, text, at }.
+type OpenItem = { id: string; text: string; at: number }
+// A closed item, the last few: who closed it (Claude, or you from Herdr's side panel) and when.
+type DoneItem = OpenItem & { closedAt: number; by: 'claude' | 'you' }
+const MAX_OPEN = 12
+const MAX_DONE = 10
+
+// Moves the given ids from open to done, newest done first.
+function closeItems(ids: Set<string>, by: DoneItem['by']) {
+  const open = (state.open as OpenItem[] | undefined) ?? []
+  const shut = open.filter(x => ids.has(x.id)).map(x => ({ ...x, closedAt: Date.now(), by }))
+  if (!shut.length) return false
+  state = {
+    ...state,
+    open: open.filter(x => !ids.has(x.id)),
+    done: [...shut, ...((state.done as DoneItem[] | undefined) ?? [])].slice(0, MAX_DONE),
+  }
+  return true
 }
 
 const ours = (tool: unknown) => typeof tool === 'string' && tool.startsWith('mcp__plan-steps__')
@@ -60,10 +79,43 @@ export const register: Register = on => {
     if (!terminal || !home) return started
     // A reload keeps what Herdr shows: the plan file is where the state lives between loads.
     try { state = JSON.parse(await $.fs.read(`${home}/.claude/state/plan/${terminal}.json`) as unknown as string) ?? {} } catch { state = {} }
+    // A next step clicked in Herdr's session pane: Herdr writes it to its data folder, this puts
+    // it in the prompt (never sends). Looked at twice a second.
+    let pickedAt = Date.now()
+    let doneAt = Date.now()
+    $.clock.every(500, async () => {
+      try {
+        const raw = await $.fs.read(`${home}/.config/herdr-app/data/next/${terminal}.json`) as unknown as string
+        const pick = JSON.parse(raw) as { text?: string, at?: number }
+        if (!pick?.text || !pick.at || pick.at <= pickedAt) return
+        pickedAt = pick.at
+        await $.prompt.fill({ text: pick.text })
+      } catch {}
+      // An open item you marked Done in Herdr's side panel: Herdr writes the ids, this closes them.
+      try {
+        const raw = await $.fs.read(`${home}/.config/herdr-app/data/open-done/${terminal}.json`) as unknown as string
+        const mark = JSON.parse(raw) as { ids?: string[], at?: number }
+        if (!mark?.ids?.length || !mark.at || mark.at <= doneAt) return
+        doneAt = mark.at
+        if (closeItems(new Set(mark.ids.map(String)), 'you')) await save($, {})
+      } catch {}
+    })
     await $.tool.register({
       name: 'steps',
       description: 'Shows the person the plan of the current request and where you are in it. Send the whole list every time.',
       inputSchema: { type: 'object', properties: { steps: { type: 'array', items: STEP, minItems: 1, maxItems: 10 } }, required: ['steps'] },
+      isDeferred: false,
+    })
+    await $.tool.register({
+      name: 'open_items',
+      description: 'Keeps the list of what stays unresolved across requests (shown in Herdr\'s side panel): add items, close them by id. Answers the list as it stands, with ids.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          add: { type: 'array', items: { type: 'string' }, maxItems: 6, description: 'New open items, one short line each, in the person\'s language' },
+          close: { type: 'array', items: { type: 'string' }, description: 'Ids of items now resolved' },
+        },
+      },
       isDeferred: false,
     })
     await $.tool.register({
@@ -88,6 +140,14 @@ export const register: Register = on => {
   // The "next:" list is drawn by ask-mode, which owns the band above the prompt, from the plan
   // file this mod writes (wrap.next): one mod laying out the band keeps its buttons in place.
 
+  // The brief, once, at the end of the system prompt: only where the panel is (Herdr) and only
+  // for the conversation that has the tools (not a subagent's).
+  on('prompt.compose', async ($, e, next) => {
+    const composed = await next(e)
+    if (!terminal || !e.tools.includes('mcp__plan-steps__steps')) return composed
+    return { sections: [...composed.sections, { id: 'plan-steps:brief', text: BRIEF, scope: 'session' as const }] }
+  })
+
   on('prompt.submit', async ($, e, next) => {
     if (!terminal) return next(e)
     // A new request: the last plan with its wrap-up becomes the previous one, which Herdr
@@ -96,17 +156,43 @@ export const register: Register = on => {
     // A wrap-up without a plan (a plain answer that left you a decision) does not become the
     // previous request: it shows for its own answer and goes when the next one starts.
     const hadSteps = Array.isArray(state.steps) && (state.steps as unknown[]).length > 0
+    // What is still open stays: it outlives the request that opened it.
+    const { open, done, openSeq } = state
     if (state.wrap && hadSteps) state = { prev: { steps: state.steps, wrap: state.wrap, at: state.wrapAt ?? state.stepsAt } }
     else if (state.wrap) state = state.prev ? { prev: state.prev } : {}
+    if (open) state = { ...state, open }
+    if (done) state = { ...state, done }
+    if (openSeq) state = { ...state, openSeq }
     state = { ...state, askedAt: Date.now() }
     try { await $.fs.write(`${home}/.claude/state/plan/${terminal}.json`, JSON.stringify(state)) } catch {}
-    return next({ ...e, context: [...(e.context ?? []), BRIEF] })
+    return next(e)
   })
 
   on('tool.call', { tool: 'mcp__plan-steps__steps' }, async ($, e) => {
     const input = e as unknown as { steps?: unknown[] }
     await save($, { steps: input.steps ?? [], stepsAt: Date.now() })
     return { result: 'Shown.' }
+  })
+
+  on('tool.call', { tool: 'mcp__plan-steps__open_items' }, async ($, e) => {
+    const { add, close } = e as unknown as { add?: unknown[]; close?: unknown[] }
+    closeItems(new Set((close ?? []).map(String)), 'claude')
+    let list = (state.open as OpenItem[] | undefined) ?? []
+    // Ids only count up, so a closed item's id never comes back on a new one (Herdr hides the
+    // ids you marked Done).
+    let seq = (state.openSeq as number | undefined) ?? 0
+    for (const text of (add ?? []).map(String).map(x => x.trim()).filter(Boolean)) {
+      seq++
+      list = [...list, { id: `o${seq}`, text, at: Date.now() }]
+    }
+    state = { ...state, openSeq: seq }
+    list = list.slice(-MAX_OPEN)
+    if (terminal && home) await save($, { open: list })
+    else state = { ...state, open: list }
+    // What the person closed in Herdr since: so a closed item is not added again.
+    const theirs = ((state.done as DoneItem[] | undefined) ?? []).filter(x => x.by === 'you').map(x => `${x.id}: ${x.text}`)
+    const now = list.length ? list.map(x => `${x.id}: ${x.text}`).join('\n') : 'Nothing open.'
+    return { result: theirs.length ? `${now}\n\nClosed by the person (do not add again):\n${theirs.join('\n')}` : now }
   })
 
   on('tool.call', { tool: 'mcp__plan-steps__wrap_up' }, async ($, e) => {
