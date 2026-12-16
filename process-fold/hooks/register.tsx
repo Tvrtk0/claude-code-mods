@@ -54,13 +54,18 @@ export const register: Register = on => {
     await $.command.register({
       name: 'process',
       description: "Calm mode: fold each turn's work (fold), or draw everything (show)",
-      argumentHint: 'fold | show',
+      argumentHint: 'fold | show | recap',
     })
     return started
   })
 
   on('command.run', { command: 'process' }, async ($, e) => {
     const asked = e.args.trim()
+    // A sample of the recap card, to see how one looks without waiting for the engine's.
+    if (asked === 'recap') {
+      await $.session.append({ message: { type: 'system', name: 'process-fold.recap', content: [{ type: 'text', text: 'Sređujemo Session panel u Herdru i mirni prikaz u terminalu; zadnje je recap dobio svoju karticu. Sljedeće: pogledaj kako izgleda i reci odgovara li boja.' }] } })
+      return { text: 'A sample recap card is below.' }
+    }
     const now = await read($, mode)
     const want: FoldMode = asked === 'fold' || asked === 'show' ? asked : now === 'fold' ? 'show' : 'fold'
     await update($, mode, () => want)
