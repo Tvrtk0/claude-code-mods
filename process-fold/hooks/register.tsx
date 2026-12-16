@@ -24,6 +24,8 @@ const WRAP_TOOL = 'mcp__plan-steps__wrap_up'
 const PINK = '#e88aa8'
 const PINK_FILL = '#2a1a20'
 const YOU_FILL = '#24201c'
+const RECAP = '#7fb3c8'
+const RECAP_FILL = '#18232a'
 
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
 const head = (s: string) => flat(s).slice(0, 120)
@@ -199,6 +201,30 @@ export const register: Register = on => {
             </Box>
           )}
         </Box>
+      </Box>
+    )
+  })
+
+  // Claude Code's recap ("※ recap: …", written when you come back) moves into a card of its
+  // own: the engine's row keeps no text, and the same text joins as this mod's row, drawn
+  // below. When and what it says stays the engine's.
+  on('session.append', async ($, e, next) => {
+    const m = e.message
+    if (e.agentId || m.type !== 'system' || m.name !== 'away_summary' || (await read($, mode)) === 'show') return next(e)
+    const text = m.content.map(b => (b.type === 'text' ? b.text : '')).join('\n').replace(/^\s*recap:\s*/i, '').trim()
+    if (!text) return next(e)
+    const kept = await next({ ...e, message: { ...m, content: m.content.map(b => (b.type === 'text' ? { ...b, text: '' } : b)) } })
+    await $.session.append({ message: { type: 'system', name: 'process-fold.recap', content: [{ type: 'text', text }] } })
+    return kept
+  })
+
+  on('ui.render', { plugin: 'process-fold', component: 'recap' }, async ($, e, next) => {
+    if (e.surface !== 'terminal') return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={RECAP} backgroundColor={RECAP_FILL} paddingX={1}>
+        <Text bold color={RECAP}>RECAP</Text>
+        <Text>{String(e.props.text ?? '')}</Text>
       </Box>
     )
   })
