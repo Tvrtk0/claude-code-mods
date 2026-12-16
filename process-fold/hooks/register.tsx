@@ -48,7 +48,19 @@ const TESTED: Record<string, { mark: string; color?: string }> = {
 const STEP_MARK: Record<PlanStep['status'], string> = { done: '✓', failed: '✗', active: '◐', pending: '○' }
 const STEP_COLOR: Record<PlanStep['status'], string | undefined> = { done: 'success', failed: 'error', active: 'warning', pending: undefined }
 
+// How a final answer is written so this mod can draw it: read once, in the system prompt.
+const SHAPE = `The terminal draws your final answer in a calm shape (process-fold). Write it so:
+- Open with a status line only when this turn did or tried work that has an outcome: "✓ <outcome>" done and verified; "⚠ <outcome>" done, but something is unverified, partial or has a caveat; "✗ <outcome>" failed or blocked. An answer to a question, an explanation, a proposal or an opinion opens with the answer itself, with no mark.
+- Use "##" or "####" headings only when the answer has three or more parts; they draw as small labels.
+- When the next move is truly the person's (a decision, a command only they can run, a check only they can make), end with one line that starts with "→ " and names it; it draws as a FOR YOU card. Not for optional offers (those are next steps, not theirs to do), and not when nothing waits on them.
+- A "⚠" always leaves something: in the "→" line when they check it now, else in the open items list when one is available.`
+
 export const register: Register = on => {
+  on('prompt.compose', async ($, e, next) => {
+    const composed = await next(e)
+    return { sections: [...composed.sections, { id: 'process-fold:shape', text: SHAPE, scope: 'session' as const }] }
+  })
+
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await $.command.register({
@@ -172,10 +184,10 @@ export const register: Register = on => {
         {isOpen && steps.map(s => <Text dimColor={s.status !== 'failed'} color={STEP_COLOR[s.status]}>{`  ${STEP_MARK[s.status]} ${s.title}${s.result ? ` · ${s.result}` : ''}`}</Text>)}
       </Box>
     )
-    if (!a.status) return planRow ? <Box flexDirection="column">{planRow}{await next(e)}</Box> : next(e)
-
+    // An answer with no status line (a reply to a question, a proposal) draws the same way,
+    // without the headline: its labels and its FOR YOU card do not depend on a status.
     const { Markdown } = $.ui.resolve(e)
-    const color = STATUS_COLOR[a.status]
+    const color = a.status ? STATUS_COLOR[a.status] : undefined
     const tested = TESTED[turn.wrap?.tested ?? '']
     const yours = a.moves.length ? a.moves : turn.wrap?.forYou ? [turn.wrap.forYou] : []
     // A section's heading: a short bar and the words in Claude's colour, a line of air above.
@@ -186,12 +198,14 @@ export const register: Register = on => {
       <Box flexDirection="column" marginTop={1}>
         {planRow}
         <Box flexDirection="column">
-          <Box flexDirection="row" justifyContent="space-between" columnGap={2}>
-            <Box flexShrink={1}><Text bold color={color}>{`${a.status} ${a.headline}`}</Text></Box>
-            {tested && <Box flexShrink={0}><Text color={tested.color} dimColor={!tested.color}>{tested.mark}</Text></Box>}
-          </Box>
-          {sections(a.body).map(s => (
-            <Box flexDirection="column" marginTop={s.label ? 0 : 1}>
+          {a.status && (
+            <Box flexDirection="row" justifyContent="space-between" columnGap={2}>
+              <Box flexShrink={1}><Text bold color={color}>{`${a.status} ${a.headline}`}</Text></Box>
+              {tested && <Box flexShrink={0}><Text color={tested.color} dimColor={!tested.color}>{tested.mark}</Text></Box>}
+            </Box>
+          )}
+          {sections(a.body).map((s, i) => (
+            <Box flexDirection="column" marginTop={s.label || (i === 0 && !a.status) ? 0 : 1}>
               {s.label && label(s.label)}
               <Box flexDirection="column" paddingLeft={s.label ? 2 : 0}>
                 {blocks(s.text).map((b, i) => <Box marginTop={i > 0 ? 1 : 0}><Markdown text={b} /></Box>)}

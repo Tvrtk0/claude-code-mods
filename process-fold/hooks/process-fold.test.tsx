@@ -116,11 +116,14 @@ test('wrap_up fills the tested mark and the card', async ($, on) => {
   await ui.unmount()
 })
 
-test('an answer without a status line keeps the engine drawing', async ($, on) => {
-  const plain = 'Samo odgovor.'
-  seed(on, { turns: [{ ...DONE, final: plain }] })
+test('an answer without a status line still gets its FOR YOU card, and no headline', async ($, on) => {
+  const plain = 'Samo odgovor.\n\n→ Odaberi A ili B.'
+  seed(on, { turns: [{ ...DONE, final: plain.replace(/\s+/g, ' ') }] })
   const ui = await $.ui.mount(reply(plain))
-  expect((await ui.find({ type: 'Text', text: /^engine/ }))?.text).toBe('engine: Samo odgovor.')
+  expect(await ui.find({ type: 'Text', text: /^engine/ })).toBeFalsy()
+  expect((await ui.find({ type: 'Markdown', text: /Odaberi/ }))?.text).toBe('Odaberi A ili B.')
+  expect(await ui.find({ type: 'Text', text: 'FOR YOU' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^[✓⚠✗] / })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -229,7 +232,7 @@ test('a finished turn with no tools keeps its answer while another turn runs', a
   const quick = { id: 't0', done: true, interim: [], final: 'Prečac je Ctrl+O.', tools: [] }
   seed(on, { turns: [quick, RUNNING] })
   const ui = await $.ui.mount(reply('Prečac je Ctrl+O.'))
-  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine: Prečac je Ctrl+O.')
+  expect((await ui.find({ type: 'Markdown' }))?.text).toBe('Prečac je Ctrl+O.')
   await ui.unmount()
 })
 
