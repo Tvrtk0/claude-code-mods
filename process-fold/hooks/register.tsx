@@ -244,7 +244,8 @@ export const register: Register = on => {
     if (e.surface !== 'terminal') return next(e)
     const { Box, Text } = $.ui.resolve(e)
     return (
-      <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={RECAP} backgroundColor={RECAP_FILL} paddingX={1}>
+      // Right under the engine's leftover "※ recap: ↓" row, which then reads as its heading.
+      <Box flexDirection="column" borderStyle="round" borderColor={RECAP} backgroundColor={RECAP_FILL} paddingX={1}>
         <Text bold color={RECAP}>RECAP</Text>
         <Text>{String(e.props.text ?? '')}</Text>
       </Box>
