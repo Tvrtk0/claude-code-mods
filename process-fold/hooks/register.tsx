@@ -211,14 +211,17 @@ export const register: Register = on => {
   })
 
   // Claude Code's recap ("※ recap: …", written when you come back) moves into a card of its
-  // own: the engine's row keeps no text, and the same text joins as this mod's row, drawn
-  // below. When and what it says stays the engine's.
+  // own: the engine's row keeps only an arrow, and the same text joins as this mod's row,
+  // drawn below. When and what it says stays the engine's.
   on('session.append', async ($, e, next) => {
     const m = e.message
     if (e.agentId || m.type !== 'system' || m.name !== 'away_summary' || (await read($, mode)) === 'show') return next(e)
-    const text = m.content.map(b => (b.type === 'text' ? b.text : '')).join('\n').replace(/^\s*recap:\s*/i, '').trim()
+    const text = m.content.map(b => (b.type === 'text' ? b.text : '')).join('\n')
+      .replace(/^\s*recap:\s*/i, '').replace(/\s*\(turn off recaps in \/config\)\s*$/i, '').trim()
     if (!text) return next(e)
-    const kept = await next({ ...e, message: { ...m, content: m.content.map(b => (b.type === 'text' ? { ...b, text: '' } : b)) } })
+    // The engine still draws its row's "※ recap:" (it cannot be dropped, only its text
+    // changed); an arrow there points at the card instead of an empty "(no content)".
+    const kept = await next({ ...e, message: { ...m, content: m.content.map(b => (b.type === 'text' ? { ...b, text: '↓' } : b)) } })
     await $.session.append({ message: { type: 'system', name: 'process-fold.recap', content: [{ type: 'text', text }] } })
     return kept
   })
