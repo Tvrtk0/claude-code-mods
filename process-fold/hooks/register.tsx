@@ -122,6 +122,13 @@ export const register: Register = on => {
         if (k >= 0) running = list[k]?.id ?? ''
         return k < 0 ? list : list.map((t, i) => (i === k ? { ...t, tools: [...t.tools, id] } : t))
       })
+      // With no plan, the band says what the turn does now: a shell command's own description
+      // ("Push the branch and open the PR"), else the last line Claude wrote between tools.
+      const described = e.tool === 'Bash' ? (e as { description?: unknown }).description : undefined
+      if (running && typeof described === 'string' && described.trim()) {
+        const said = flat(described)
+        await update($, doing, () => said)
+      }
       if (e.tool === WRAP_TOOL && running) {
         // An MCP tool's arguments sit on the call itself, beside its name.
         const wrap: Wrap = {
@@ -295,6 +302,13 @@ export const register: Register = on => {
   })
 
   // One word for a turn at work, the same every time.
+  // A running tool's progress hint ("ctrl+b to run in background") is tool noise too.
+  on('ui.render', { component: 'ToolProgress' }, async ($, e, next) => {
+    if (e.surface !== 'terminal' || (await read($, mode)) === 'show') return next(e)
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
+
   on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || (await read($, mode)) === 'show') return next(e)
     // A line of air above and below, so it stands apart from the chat and the controls.
@@ -322,7 +336,18 @@ export const register: Register = on => {
     const running = (await read($, turns)).findLast(t => !t.done)
     const p = await read($, plan)
     const steps = running && p && p.turn === running.id ? p.steps : []
-    if (!steps.length) return next(e)
+    if (!steps.length) {
+      // No plan for this turn: one quiet line with what it does now and how far it got.
+      const now = running ? await read($, doing) : ''
+      const n = running?.tools.length ?? 0
+      if (!running || (!now && n < 2)) return next(e)
+      return (
+        <Box flexDirection="row" paddingX={1} columnGap={1}>
+          {now && <Box flexShrink={1}><Text dimColor wrap="truncate-end">{`▸ ${now}`}</Text></Box>}
+          {n > 0 && <Box flexShrink={0}><Text dimColor>{`· ${count(n, 'step', 'steps')}`}</Text></Box>}
+        </Box>
+      )
+    }
     const done = steps.filter(s => s.status === 'done').length
     return (
       <Box flexDirection="column" paddingX={1}>
