@@ -7,10 +7,16 @@ import type { EngineInterface, Register } from 'claude-code'
 let terminal: string | null = null
 let home: string | null = null
 let state: Record<string, unknown> = {}
+// This request's tool calls so far, whether it has a plan, and whether it was reminded.
+let calls = 0
+let planned = false
+let nudged = false
+
+const NUDGE = 'This request has no plan yet and is already past one tool call: call mcp__plan-steps__steps now with 2 to 8 short steps (the person watches them to see what is happening), then go on.'
 
 // Read once, in the system prompt (prompt.compose, cached), not beside every prompt.
 const BRIEF = `Herdr shows the person a side panel for each request.
-- Work of more than about three tool calls: before the first other tool, call mcp__plan-steps__steps with 2 to 8 short steps in the person's language, named as outcomes, exactly one "active". When a step ends, call it again: that step "done" or "failed" with a one-line "result", the next one "active".
+- Any request you work on with two or more tool calls, small ones too (a push, a quick lookup and fix): before the first other tool, call mcp__plan-steps__steps with 2 to 8 short steps in the person's language, named as outcomes, exactly one "active". The person watches these to see what is happening; a short task gets two or three steps. When a step ends, call it again: that step "done" or "failed" with a one-line "result", the next one "active".
 - Just before the final reply of finished work, or of an answer that leaves the person something to decide or do, call mcp__plan-steps__wrap_up once: 1 to 5 short lines of what was done, whether it was tested, "for_you" if something is theirs, and "next": 1 to 3 real next moves worth a click (try it on a case, fix what you flagged, the natural follow-up), never filler. Housekeeping (reload, commit, push) only once the work is finished and tested, at most one. A step only the person can take in the prompt is the exact command ("/reload-plugins"). Never start an option yourself.
 - A reply of just a number ("2", "ajd 2") picks that option from your last "next".
 - A plain answer with nothing left for the person: call neither.
@@ -150,6 +156,9 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     if (!terminal) return next(e)
+    calls = 0
+    planned = false
+    nudged = false
     // A new request: the last plan with its wrap-up becomes the previous one, which Herdr
     // shows folded to a line; a request without a plan keeps the one before it.
     // A message sent mid-turn submits too: only a finished plan (wrapped up) moves aside.
@@ -168,7 +177,19 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // A request that works on with tools and no plan gets one reminder the person never sees,
+  // after its second call: the side panel and the terminal band stay empty without a plan.
+  on('tool.call', async ($, e, next) => {
+    if (!terminal || e.agentId !== undefined || e.tool.startsWith('mcp__plan-steps__')) return next(e)
+    calls += 1
+    const r = await next(e)
+    if (planned || nudged || calls < 2 || !('result' in r) || r.result === undefined) return r
+    nudged = true
+    return { ...r, context: [...(r.context ?? []), NUDGE] }
+  })
+
   on('tool.call', { tool: 'mcp__plan-steps__steps' }, async ($, e) => {
+    planned = true
     const input = e as unknown as { steps?: unknown[] }
     await save($, { steps: input.steps ?? [], stepsAt: Date.now() })
     return { result: 'Shown.' }
