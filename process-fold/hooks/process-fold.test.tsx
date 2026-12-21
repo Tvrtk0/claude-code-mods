@@ -180,10 +180,12 @@ test('with no turn running, rows the mod never tracked draw as the engine draws 
   await row.unmount()
 })
 
-test('the spinner says Working every time', async ($, on) => {
-  seed(on)
-  const ui = await $.ui.mount({ plugin: 'process-fold', component: 'Spinner', surface: 'terminal', props: { word: 'Twisting', message: null, suffix: '…', mode: 'tool-use' } } as never)
-  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine: Working')
+test('the working line says Working, the time and the step at work, and nothing that keeps changing', async ($, on) => {
+  seed(on, { plan: { turn: 't2', steps: [{ title: 'Rebase', status: 'done' }, { title: 'Gate', status: 'active' }] } })
+  const ui = await $.ui.mount({ plugin: 'process-fold', component: 'Spinner', surface: 'terminal', props: { word: 'Twisting', message: null, suffix: '…', mode: 'thinking' } } as never)
+  expect(await ui.find({ type: 'Text', text: ' Working' })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /Gate/ }))?.text).toBe(' · Gate')
+  expect(await ui.find({ type: 'Text', text: /Twisting|thinking|engine/ })).toBeFalsy()
   await ui.unmount()
 })
 

@@ -42,6 +42,10 @@ declare module 'claude-code' {
       doing: Shaped<string>
       // The finished turns whose plan is unfolded above their answer.
       open: Shaped<string[]>
+      // The working line's loader frame and the time since the running turn began.
+      tick: Shaped<{ frame: number; elapsedMs: number }>
+      // Tokens the running turn's answers have written so far.
+      tokens: Shaped<{ turn: string; n: number }>
     }
   }
 }

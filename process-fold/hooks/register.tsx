@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderInput } from 'claude-code'
+import type { EngineInterface, Register, RenderInput, Timer } from 'claude-code'
 
 import type { FoldMode, FoldTurn, Plan, PlanStep, Wrap } from '../types'
 import { blocks, gist, sections, splitAnswer } from './answer'
@@ -15,6 +15,12 @@ const turns = atom({ plugin: 'process-fold', key: 'turns' } as const, [] as Fold
 const mode = atom({ plugin: 'process-fold', key: 'mode' } as const, 'fold' as FoldMode, { shape: 'mode-1' })
 const plan = atom({ plugin: 'process-fold', key: 'plan' } as const, null as Plan | null, { shape: 'plan-1' })
 const doing = atom({ plugin: 'process-fold', key: 'doing' } as const, '', { shape: 'doing-1' })
+// Tokens the running turn's answers have written so far, summed step by step.
+const tokens = atom({ plugin: 'process-fold', key: 'tokens' } as const, { turn: '', n: 0 }, { shape: 'tokens-1' })
+// The working line's own clock: a loader frame and the time since the turn began.
+const tick = atom({ plugin: 'process-fold', key: 'tick' } as const, { frame: 0, elapsedMs: 0 }, { shape: 'tick-1' })
+const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+const FRAME_MS = 150
 const open = atom({ plugin: 'process-fold', key: 'open' } as const, [] as string[], { shape: 'open-1' })
 
 const KEEP_TURNS = 300
@@ -30,6 +36,65 @@ const RECAP_FILL = '#18232a'
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
 const head = (s: string) => flat(s).slice(0, 120)
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+// A plan-steps call of a turn: its plan (steps) or its wrap-up (wrap_up), kept for the band
+// and the answer's card.
+async function keepCall($: EngineInterface, turn: string, tool: string, input: Record<string, any>) {
+  if (tool === WRAP_TOOL) {
+    const wrap: Wrap = {
+      done: (input.done ?? []).map(String),
+      tested: String(input.tested ?? ''),
+      forYou: String(input.for_you ?? ''),
+      next: (input.next ?? []).map(String),
+    }
+    await update($, turns, list => list.map(t => (t.id === turn ? { ...t, wrap } : t)))
+  }
+  if (tool === PLAN_TOOL) {
+    const steps: PlanStep[] = (input.steps ?? []).map((s: any) => ({
+      title: String(s.title),
+      status: s.status,
+      ...(s.result ? { result: String(s.result) } : {}),
+    }))
+    await update($, plan, () => ({ turn, steps }))
+    await update($, turns, list => list.map(t => (t.id === turn ? { ...t, plan: steps } : t)))
+  }
+}
+const kilo = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`)
+
+// The running turn's plan. A message sent while a turn runs starts a turn of its own, so the
+// plan of the turn just before it still counts while it has a step at work.
+async function planSteps($: EngineInterface): Promise<PlanStep[]> {
+  const list = await read($, turns)
+  const k = list.findLastIndex(t => !t.done)
+  const p = await read($, plan)
+  if (k < 0 || !p) return []
+  if (p.turn === list[k]?.id) return p.steps
+  return p.turn === list[k - 1]?.id && p.steps.some(x => x.status === 'active') ? p.steps : []
+}
+async function activeStep($: EngineInterface) {
+  return (await planSteps($)).find(x => x.status === 'active')?.title ?? ''
+}
+
+// The running turn's start and the timer that moves the loader; a reload starts over.
+let startedAt = 0
+let timer: Timer | null = null
+async function startClock($: EngineInterface) {
+  timer?.cancel()
+  startedAt = await $.clock.now()
+  await update($, tick, () => ({ frame: 0, elapsedMs: 0 }))
+  timer = $.clock.every(FRAME_MS, async () => {
+    const now = await $.clock.now()
+    await update($, tick, prev => ({ frame: ((prev?.frame ?? 0) + 1) % FRAMES.length, elapsedMs: now - startedAt }))
+  })
+}
+function stopClock() {
+  timer?.cancel()
+  timer = null
+}
+const took = (ms: number) => {
+  const sec = Math.floor(ms / 1000)
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, '0')}s`
+}
 
 const busy = (list: FoldTurn[]) => list.some(t => !t.done)
 
@@ -92,6 +157,7 @@ export const register: Register = on => {
       // A turn whose end was never heard (a reload mid-turn) ends here, so nothing stays running.
       await update($, turns, list => [...list.map(t => (t.done ? t : { ...t, done: true })), turn].slice(-KEEP_TURNS))
       await update($, doing, () => '')
+      await startClock($)
     }
     return started
   })
@@ -99,6 +165,11 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     const step = yield* next(e)
     if (e.agentId === undefined && step) {
+      // The plan and the wrap-up from the step's own calls: plan-steps answers those calls
+      // itself and passes them on to no one, so a tool.call hook here never hears them.
+      for (const use of step.toolUses ?? []) await keepCall($, step.turnId, use.tool, use.input ?? {})
+      const out = step.usage?.output_tokens ?? 0
+      if (out) await update($, tokens, prev => (prev.turn === step.turnId ? { turn: prev.turn, n: prev.n + out } : { turn: step.turnId, n: out }))
       const text = flat(step.answer).slice(0, KEEP_CHARS)
       const more = step.toolUses.length > 0
       if (text) {
@@ -122,32 +193,8 @@ export const register: Register = on => {
         if (k >= 0) running = list[k]?.id ?? ''
         return k < 0 ? list : list.map((t, i) => (i === k ? { ...t, tools: [...t.tools, id] } : t))
       })
-      // With no plan, the band says what the turn does now: a shell command's own description
-      // ("Push the branch and open the PR"), else the last line Claude wrote between tools.
-      const described = e.tool === 'Bash' ? (e as { description?: unknown }).description : undefined
-      if (running && typeof described === 'string' && described.trim()) {
-        const said = flat(described)
-        await update($, doing, () => said)
-      }
-      if (e.tool === WRAP_TOOL && running) {
-        // An MCP tool's arguments sit on the call itself, beside its name.
-        const wrap: Wrap = {
-          done: (e.done ?? []).map(String),
-          tested: String(e.tested ?? ''),
-          forYou: String(e.for_you ?? ''),
-          next: (e.next ?? []).map(String),
-        }
-        await update($, turns, list => list.map(t => (t.id === running ? { ...t, wrap } : t)))
-      }
-      if (e.tool === PLAN_TOOL && running) {
-        const steps: PlanStep[] = (e.steps ?? []).map(s => ({
-          title: String(s.title),
-          status: s.status,
-          ...(s.result ? { result: String(s.result) } : {}),
-        }))
-        await update($, plan, () => ({ turn: running, steps }))
-        await update($, turns, list => list.map(t => (t.id === running ? { ...t, plan: steps } : t)))
-      }
+      // Heard here only when no hook before this one answers the call (see turn.step).
+      if (running) await keepCall($, running, e.tool, e as Record<string, any>)
     }
     return next(e)
   })
@@ -156,6 +203,7 @@ export const register: Register = on => {
     const done = await next(e)
     if (e.agentId === undefined) {
       await update($, turns, list => list.map(t => (t.id === e.turnId ? { ...t, done: true } : t)))
+      stopClock()
       $.ui.invalidate('ui.render')
     }
     return done
@@ -309,13 +357,25 @@ export const register: Register = on => {
     return <Box />
   })
 
+  // One quiet line while a turn runs: a loader, Working, the time, and the plan's step at work.
+  // The engine's line is not drawn: its word, its glyph and its "thinking" / "thought for 2s"
+  // keep changing, and they say nothing about the work.
   on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || (await read($, mode)) === 'show') return next(e)
-    // A line of air above and below, so it stands apart from the chat and the controls.
-    const { Box } = $.ui.resolve(e)
-    // Told it is responding, the line leaves out the thinking part ("thinking", "thought for
-    // 2s") and keeps the time and the tokens.
-    return <Box flexDirection="column" marginY={1}>{await next({ ...e, props: { ...e.props, word: 'Working', mode: e.props.mode === 'thinking' ? 'responding' : e.props.mode } })}</Box>
+    const { Box, Text } = $.ui.resolve(e)
+    const now = await read($, tick)
+    const step = await activeStep($)
+    const running = (await read($, turns)).findLast(t => !t.done)
+    const tk = await read($, tokens)
+    const n = running && tk.turn === running.id ? tk.n : 0
+    return (
+      <Box flexDirection="row" marginY={1}>
+        <Text color="claude">{FRAMES[now.frame] ?? FRAMES[0]}</Text>
+        <Text>{' Working'}</Text>
+        <Text dimColor>{` · ${took(now.elapsedMs)}${n ? ` · ↓ ${kilo(n)} tokens` : ''}`}</Text>
+        {step && <Box flexShrink={1}><Text dimColor wrap="truncate-end">{` · ${step}`}</Text></Box>}
+      </Box>
+    )
   })
 
   // The line closing a turn ("Worked for 12s · done 2:01 PM") is left out; one empty row
@@ -334,19 +394,12 @@ export const register: Register = on => {
     if (e.surface !== 'terminal' || e.props.hasSurvey || (await read($, mode)) === 'show') return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const running = (await read($, turns)).findLast(t => !t.done)
-    const p = await read($, plan)
-    const steps = running && p && p.turn === running.id ? p.steps : []
+    const steps = running ? await planSteps($) : []
     if (!steps.length) {
-      // No plan for this turn: one quiet line with what it does now and how far it got.
+      // No plan for this turn: the last thing Claude said it is doing, and only that.
       const now = running ? await read($, doing) : ''
-      const n = running?.tools.length ?? 0
-      if (!running || (!now && n < 2)) return next(e)
-      return (
-        <Box flexDirection="row" paddingX={1} columnGap={1}>
-          {now && <Box flexShrink={1}><Text dimColor wrap="truncate-end">{`▸ ${now}`}</Text></Box>}
-          {n > 0 && <Box flexShrink={0}><Text dimColor>{`· ${count(n, 'step', 'steps')}`}</Text></Box>}
-        </Box>
-      )
+      if (!running || !now) return next(e)
+      return <Box paddingX={1}><Text dimColor wrap="truncate-end">{`▸ ${now}`}</Text></Box>
     }
     const done = steps.filter(s => s.status === 'done').length
     return (
