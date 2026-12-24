@@ -72,6 +72,24 @@
       "source": "./image-slim",
       "description": "/slim drops the pictures from older messages and keeps every word, to win back context.",
       "version": "0.1.0"
+    },
+    {
+      "name": "review-drafts",
+      "source": "./review-drafts",
+      "description": "Review skills hand their drafted PR comments to Herdr's PR view as data; the skill files stay untouched.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "session-bridge",
+      "source": "./session-bridge",
+      "description": "One small file per Herdr terminal with its Claude session (id, folder, transcript, model, context), for Herdr's mods to read.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "process-fold",
+      "source": "./process-fold",
+      "description": "Calm terminal: while Claude works only 'Working' and the plan show; a finished answer leads with its status, headings as labels, your prompt and what is yours to do in cards.",
+      "version": "1.0.0"
     }
   ]
 }

@@ -1,0 +1,6 @@
+{
+  "name": "review-drafts",
+  "version": "0.1.0",
+  "description": "Review skills hand their drafted PR comments to a tool as data, so Herdr's PR view reads them without parsing prose; the skill's file is left untouched.",
+  "author": { "name": "Tvrtk0" }
+}

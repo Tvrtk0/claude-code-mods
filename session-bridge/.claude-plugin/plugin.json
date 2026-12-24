@@ -1,0 +1,6 @@
+{
+  "name": "session-bridge",
+  "version": "0.1.0",
+  "description": "Keeps one small file per Herdr terminal with its Claude session (id, folder, transcript, model, context), so Herdr reads it instead of hunting for the session itself.",
+  "author": { "name": "Tvrtk0" }
+}
