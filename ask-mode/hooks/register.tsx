@@ -178,6 +178,23 @@ export const register: Register = on => {
         wrapAt = Number(plan?.wrapAt ?? 0)
       } catch {}
     }
+    // prompt-queue's next prompt (its queue file): a line of its own under the next options,
+    // above the buttons, so it never runs into them.
+    let queued: { text: string, more: number, paused: boolean } | null = null
+    let queuedN = 0, queuePaused = false
+    if (herdrTerminal && homeDir) {
+      try {
+        const q = JSON.parse(await $.fs.read(`${homeDir}/.claude/state/queue/${herdrTerminal}.json`) as unknown as string)
+        if (Array.isArray(q?.queue) && q.queue.length) queued = { text: String(q.queue[0]).replace(/\s+/g, ' '), more: q.queue.length - 1, paused: Boolean(q.paused) }
+        queuedN = Array.isArray(q?.queue) ? q.queue.length : 0
+        queuePaused = Boolean(q?.paused)
+      } catch {}
+    }
+    const queuedLine = queued ? (
+      <Box key="queued" marginTop={1}>
+        <Text color="warning" wrap="truncate-end">{`${queued.paused ? 'held' : 'queued next'}: ${queued.text}${queued.more ? ` (+${queued.more})` : ''}`}</Text>
+      </Box>
+    ) : null
     const showNext = options.length > 0 && hiddenAt !== wrapAt
     const nextList = showNext ? (
       <Box key="next" flexDirection="column" marginTop={1}>
@@ -204,8 +221,24 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
       {nextList}
+      {queuedLine}
       <Box alignItems="center">
         {below}
+        {herdrTerminal && homeDir && (
+          // prompt-queue's button, drawn here so it stays in this row: the draft goes to the
+          // queue through its add file, and the prompt empties.
+          <Box key="queue" flexShrink={0} marginRight={1} borderStyle="round" borderColor={queuedN ? 'warning' : FRAME} paddingX={1}
+            hover={{ borderColor: FRAME_HOVER }}>
+            <Button key="queue-button" plain onPress={async () => {
+              const { text } = await $.prompt.read()
+              if (!text.trim()) return
+              await $.fs.write(`${homeDir}/.claude/state/queue/${herdrTerminal}.add.json`, JSON.stringify({ text, at: Date.now() }))
+              await $.prompt.fill({ text: '' })
+            }} hover={{ color: 'white' }}>
+              <Text color={queuedN ? 'warning' : '#9a9a9a'}>{queuedN ? `queue ${queuedN}${queuePaused ? ' ‖' : ''}` : 'queue'}</Text>
+            </Button>
+          </Box>
+        )}
         <Box flexShrink={0} alignItems="center">
           <Box
             key="levels"

@@ -47,6 +47,19 @@ export const register: Register = on => {
     await $.command.register({ name: 'next', description: 'Queue a prompt to send when this turn ends', argumentHint: '<prompt>' })
     await $.command.register({ name: 'queue', description: 'List the queued prompts, or empty the queue', argumentHint: '[clear]' })
     await save($)
+    // In Herdr, ask-mode draws the band and its queue button: a press there leaves the draft in
+    // ~/.claude/state/queue/<terminal>.add.json, which this takes into the queue.
+    if (terminal && home) {
+      let lastAdd = Date.now()
+      $.clock.every(400, async () => {
+        try {
+          const add = JSON.parse(await $.fs.read(`${home}/.claude/state/queue/${terminal}.add.json`) as unknown as string) as { text?: string, at?: number }
+          if (!add?.text || !add.at || add.at <= lastAdd) return
+          lastAdd = add.at
+          await push($, add.text)
+        } catch {}
+      })
+    }
     return started
   })
 
@@ -87,11 +100,14 @@ export const register: Register = on => {
   // The button: beside whatever the band already holds (ask-mode's switch).
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const below = await next(e)
-    if (e.surface !== 'terminal' || e.props.hasSurvey) return below
+    // In Herdr ask-mode draws one row with both (two mods' rows did not stay side by side).
+    if (e.surface !== 'terminal' || e.props.hasSurvey || terminal) return below
     const { Box, Button, Text } = $.ui.resolve(e)
+    // The button first, then what is beneath, bottom-aligned: whichever of this and ask-mode
+    // wraps the other (the order changes when one is reloaded), queue sits at the left of the
+    // row with ask-mode's levels, and ask-mode's lines above stay above both.
     return (
-      <Box flexDirection="row" alignItems="center">
-        {below}
+      <Box flexDirection="row" alignItems="flex-end">
         <Box key="queue" flexShrink={0} marginRight={1} borderStyle="round" borderColor={queue.length ? 'warning' : '#5a5a5a'} paddingX={1}
           hover={{ borderColor: '#9a9a9a' }}>
           <Button key="queue-button" plain onPress={async () => {
@@ -101,11 +117,8 @@ export const register: Register = on => {
             <Text color={queue.length ? 'warning' : '#9a9a9a'}>{queue.length ? `queue ${queue.length}${paused ? ' ‖' : ''}` : 'queue'}</Text>
           </Button>
         </Box>
-        {queue.length > 0 && (
-          <Box flexShrink={0} marginLeft={1}>
-            <Text color="warning">{`${paused ? 'held · ' : 'next: '}${queue[0].replace(/\s+/g, ' ').slice(0, 48)}${queue[0].length > 48 ? '…' : ''}${queue.length > 1 ? ` (+${queue.length - 1})` : ''}`}</Text>
-          </Box>
-        )}
+        {/* What runs next is drawn by ask-mode, in its own line above the row (from the queue file). */}
+        {below}
       </Box>
     )
   })

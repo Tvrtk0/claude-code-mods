@@ -21,6 +21,11 @@ test('lets read-only Bash through and refuses the rest', async () => {
     'npm ls react',
     'node --version',
     'grep -rn "a && b" src 2>&1',
+    'hc ls',
+    'hc get t8 --json',
+    'herdr-app ls',
+    'herdr-app status',
+    'herdr-app shot /tmp/x.png',
   ]) {
     expect([ok, bashVerdict(ok)]).toEqual([ok, undefined])
   }
@@ -38,6 +43,9 @@ test('lets read-only Bash through and refuses the rest', async () => {
     'npm install',
     'gh pr create --fill',
     'gh pr merge 12',
+    'hc kill t8',
+    'hc send t8 hi',
+    'herdr-app do tab.close',
     'gh api -X POST repos/o/r/issues',
     'echo $(rm x)',
     'curl -X POST https://example.com',
@@ -134,4 +142,9 @@ test('plan-steps next options show above the switch, the switch keeps its row', 
   expect((await ui.find({ type: 'Text', text: /Commit and push/ }))?.text).toBe('Commit and push')
   expect((await ui.find({ type: 'Text', text: /deep/ }))?.text).toBeTruthy()
   await ui.unmount()
+})
+
+test('lets plan-steps draw the session pane', () => {
+  expect(verdict('mcp__plan-steps__steps', {})).toBeUndefined()
+  expect(verdict('mcp__plan-steps__wrap_up', {})).toBeUndefined()
 })

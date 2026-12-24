@@ -91,6 +91,11 @@ const GH_READ: Record<string, Set<string>> = {
   search: new Set(['code', 'commits', 'issues', 'prs', 'repos']),
 }
 
+// Herdr: the terminals' core (hc) and the app, the subcommands that only look.
+// herdr-app shot saves a picture of the window to the path it is given: no project file.
+const HC_READ = new Set(['ls', 'get', 'read', 'schema', 'templates'])
+const HERDR_APP_READ = new Set(['ls', 'status', 'shot', 'commands', 'check'])
+
 const PACKAGE_READ: Record<string, Set<string>> = {
   npm: new Set(['ls', 'list', 'view', 'info', 'outdated', 'why', 'explain', 'search', 'help']),
   pnpm: new Set(['ls', 'list', 'view', 'info', 'outdated', 'why']),
@@ -245,6 +250,10 @@ function commandVerdict(words: string[]): string | undefined {
     case 'pnpm':
     case 'yarn':
       return args[0] !== undefined && PACKAGE_READ[name]?.has(args[0]) ? undefined : `${name} ${args[0] ?? ''} may change the project`.trim()
+    case 'hc':
+      return args[0] === undefined || args[0].startsWith('-') || HC_READ.has(args[0]) ? undefined : `hc ${args[0]} may change a terminal`
+    case 'herdr-app':
+      return args[0] !== undefined && (args[0].startsWith('-') || HERDR_APP_READ.has(args[0])) ? undefined : `herdr-app ${args[0] ?? ''} may change the window`.trim()
     case 'defaults':
       return args[0] === 'read' ? undefined : 'defaults may change settings'
     case 'env': {
@@ -285,6 +294,8 @@ export function bashVerdict(command: string): string | undefined {
 // Undefined when the call only reads; else why ask mode refuses it.
 export function verdict(tool: string, input: Record<string, unknown>): string | undefined {
   if (READ_TOOLS.has(tool)) return undefined
+  // plan-steps only draws Herdr's session pane (the plan, the wrap-up, next steps).
+  if (tool.startsWith('mcp__plan-steps__')) return undefined
   if (tool === 'Bash') return bashVerdict(typeof input.command === 'string' ? input.command : '')
   if (tool.startsWith('mcp__')) return mcpVerdict(tool)
 

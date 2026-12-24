@@ -13,7 +13,7 @@ test('the band shows the queue button beside what is beneath', async ($, on) => 
   await ui.unmount()
 })
 
-test('a queued prompt shows as next beside the button', async ($, on) => {
+test('a queued prompt counts on the button; ask-mode draws what runs next', async ($, on) => {
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine</Text>
@@ -28,6 +28,7 @@ test('a queued prompt shows as next beside the button', async ($, on) => {
   await $.turn.start({})
   await $.command.run({ command: 'next', args: 'write the tests' })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /next:/ }))?.text).toBe('next: write the tests')
+  expect((await ui.find({ type: 'Text', text: /queue/ }))?.text).toBe('queue 1')
+  expect(await ui.find({ type: 'Text', text: /next:/ })).toBeFalsy()
   await ui.unmount()
 })
