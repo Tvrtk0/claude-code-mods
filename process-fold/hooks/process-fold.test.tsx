@@ -168,7 +168,7 @@ test("the running turn's work stays out of the chat: the band shows its plan", a
   expect(await row.find({ type: 'Text' })).toBeFalsy()
   await row.unmount()
   const top = await $.ui.mount(band)
-  expect((await top.find({ type: 'Text', text: /Gate/ }))?.text).toBe('◐ Gate')
+  expect((await top.find({ type: 'Text', text: /Gate/ }))?.text).toBe('Gate')
   expect(await top.find({ type: 'Text', text: /tool/ })).toBeFalsy()
   await top.unmount()
 })
@@ -180,13 +180,17 @@ test('with no turn running, rows the mod never tracked draw as the engine draws 
   await row.unmount()
 })
 
-test('the working line says Working, the time and the step at work, and nothing that keeps changing', async ($, on) => {
+test("the engine's working line is gone: Working, its time and the stop key head the card over the prompt", async ($, on) => {
   seed(on, { plan: { turn: 't2', steps: [{ title: 'Rebase', status: 'done' }, { title: 'Gate', status: 'active' }] } })
   const ui = await $.ui.mount({ plugin: 'process-fold', component: 'Spinner', surface: 'terminal', props: { word: 'Twisting', message: null, suffix: '…', mode: 'thinking' } } as never)
-  expect(await ui.find({ type: 'Text', text: ' Working' })).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /Gate/ }))?.text).toBe(' · Gate')
-  expect(await ui.find({ type: 'Text', text: /Twisting|thinking|engine/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Text' })).toBeFalsy()
   await ui.unmount()
+  const top = await $.ui.mount(band)
+  expect(await top.find({ type: 'Text', text: ' Working' })).toBeTruthy()
+  expect(await top.find({ type: 'Text', text: 'Esc to stop' })).toBeTruthy()
+  expect((await top.find({ type: 'Text', text: /Gate/ }))?.text).toBe('Gate')
+  expect(await top.find({ type: 'Text', text: /Twisting|thinking/ })).toBeFalsy()
+  await top.unmount()
 })
 
 test('with nothing waiting and nothing running, the band is left to the engine', async ($, on) => {
@@ -266,7 +270,7 @@ test("a finished answer folds its plan into one row, and unfolds it on a press",
 test('the band counts the plan and shows what each done step produced', async ($, on) => {
   seed(on, { plan: { turn: 't2', steps: [...PLANNED, { title: 'Javiti', status: 'active' }] } })
   const top = await $.ui.mount(band)
-  expect((await top.find({ type: 'Text', text: /^Plan/ }))?.text).toBe('Plan · 2/3')
+  expect((await top.find({ type: 'Text', text: /\/3/ }))?.text).toBe('2/3  ')
   expect((await top.find({ type: 'Text', text: /445/ }))?.text).toBe('  445 testova prolazi')
   await top.unmount()
 })

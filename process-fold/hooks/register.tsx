@@ -75,9 +75,35 @@ async function activeStep($: EngineInterface) {
   return (await planSteps($)).find(x => x.status === 'active')?.title ?? ''
 }
 
+// The plan as plan-steps writes it for Herdr (~/.claude/state/plan/<terminal>.json): the steps
+// call is answered by plan-steps, and a call's own step does not always reach turn.step here,
+// so the file, which Herdr's reading mode draws from too, is the plan the band shows. Steps
+// count when written for this request (stepsAt not before askedAt).
+let planFile: string | null = null
+let planSeen = ''
+async function readPlanFile($: EngineInterface) {
+  if (!planFile) return
+  let raw = ''
+  try { raw = (await $.fs.read(planFile)) as unknown as string } catch { return }
+  let st: { steps?: any[]; stepsAt?: number; askedAt?: number } = {}
+  try { st = JSON.parse(raw) ?? {} } catch { return }
+  const fresh = Array.isArray(st.steps) && (st.stepsAt ?? 0) >= (st.askedAt ?? 0)
+  const steps: PlanStep[] = fresh ? st.steps!.map((x: any) => ({
+    title: String(x.title), status: x.status, ...(x.result ? { result: String(x.result) } : {}),
+  })) : []
+  const list = await read($, turns)
+  const running = list.findLast(t => !t.done)?.id
+  if (!running) return
+  const sig = `${running}:${JSON.stringify(steps)}`
+  if (sig === planSeen) return
+  planSeen = sig
+  if (steps.length) await update($, plan, () => ({ turn: running, steps }))
+}
+
 // The running turn's start and the timer that moves the loader; a reload starts over.
 let startedAt = 0
 let timer: Timer | null = null
+let polled = 0
 async function startClock($: EngineInterface) {
   timer?.cancel()
   startedAt = await $.clock.now()
@@ -85,6 +111,8 @@ async function startClock($: EngineInterface) {
   timer = $.clock.every(FRAME_MS, async () => {
     const now = await $.clock.now()
     await update($, tick, prev => ({ frame: ((prev?.frame ?? 0) + 1) % FRAMES.length, elapsedMs: now - startedAt }))
+    // The plan file, about twice a second.
+    if (++polled % 4 === 0) await readPlanFile($)
   })
 }
 function stopClock() {
@@ -128,6 +156,11 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    try {
+      const term = await $.env.get('HC_TERMINAL_ID')
+      const home = await $.env.get('HOME')
+      planFile = term && home ? `${home}/.claude/state/plan/${term}.json` : null
+    } catch { planFile = null }
     await $.command.register({
       name: 'process',
       description: "Calm mode: fold each turn's work (fold), or draw everything (show)",
@@ -357,25 +390,13 @@ export const register: Register = on => {
     return <Box />
   })
 
-  // One quiet line while a turn runs: a loader, Working, the time, and the plan's step at work.
-  // The engine's line is not drawn: its word, its glyph and its "thinking" / "thought for 2s"
-  // keep changing, and they say nothing about the work.
+  // The engine's line while a turn runs is not drawn: its word, its glyph and its "thinking" /
+  // "thought for 2s" keep changing and say nothing about the work. Working, its time and the
+  // plan are one card above the prompt instead (the band below), as in Herdr's reading mode.
   on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || (await read($, mode)) === 'show') return next(e)
-    const { Box, Text } = $.ui.resolve(e)
-    const now = await read($, tick)
-    const step = await activeStep($)
-    const running = (await read($, turns)).findLast(t => !t.done)
-    const tk = await read($, tokens)
-    const n = running && tk.turn === running.id ? tk.n : 0
-    return (
-      <Box flexDirection="row" marginY={1}>
-        <Text color="claude">{FRAMES[now.frame] ?? FRAMES[0]}</Text>
-        <Text>{' Working'}</Text>
-        <Text dimColor>{` · ${took(now.elapsedMs)}${n ? ` · ↓ ${kilo(n)} tokens` : ''}`}</Text>
-        {step && <Box flexShrink={1}><Text dimColor wrap="truncate-end">{` · ${step}`}</Text></Box>}
-      </Box>
-    )
+    const { Box } = $.ui.resolve(e)
+    return <Box />
   })
 
   // The line closing a turn ("Worked for 12s · done 2:01 PM") is left out; one empty row
@@ -388,29 +409,42 @@ export const register: Register = on => {
     return <Box height={1} />
   })
 
-  // The band: the running turn's plan, when it has one. Once it ends, what is yours to do
-  // sits in the answer's card.
+  // The band: while a turn runs, one card over the prompt: a loader, Working, the time and
+  // the tokens, how far the plan is, then its steps (or, with no plan, what Claude says it is
+  // doing). Once the turn ends, what is yours to do sits in the answer's card.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || e.props.hasSurvey || (await read($, mode)) === 'show') return next(e)
-    const { Box, Text } = $.ui.resolve(e)
     const running = (await read($, turns)).findLast(t => !t.done)
-    const steps = running ? await planSteps($) : []
-    if (!steps.length) {
-      // No plan for this turn: the last thing Claude said it is doing, and only that.
-      const now = running ? await read($, doing) : ''
-      if (!running || !now) return next(e)
-      return <Box paddingX={1}><Text dimColor wrap="truncate-end">{`▸ ${now}`}</Text></Box>
-    }
+    if (!running) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    const now = await read($, tick)
+    const steps = await planSteps($)
+    const tk = await read($, tokens)
+    const n = tk.turn === running.id ? tk.n : 0
+    const doingNow = steps.length ? '' : await read($, doing)
     const done = steps.filter(s => s.status === 'done').length
     return (
-      <Box flexDirection="column" paddingX={1}>
-        <Text dimColor>{`Plan · ${done}/${steps.length}`}</Text>
-        {steps.map(s => (
-          <Box flexDirection="row">
-            <Text color={STEP_COLOR[s.status]} bold={s.status === 'active'} dimColor={s.status === 'pending'}>{`${STEP_MARK[s.status]} ${s.title}`}</Text>
-            {s.result && <Text dimColor wrap="truncate-end">{`  ${s.result}`}</Text>}
+      <Box flexDirection="column" borderStyle="round" borderColor="promptBorder" paddingX={1}>
+        <Box flexDirection="row">
+          <Text color="warning">{FRAMES[now.frame] ?? FRAMES[0]}</Text>
+          <Text color="warning">{' Working'}</Text>
+          <Text dimColor>{`  ${took(now.elapsedMs)}${n ? ` · ↓ ${kilo(n)} tokens` : ''}`}</Text>
+          <Box flexGrow={1} />
+          {steps.length > 0 && <Text>{`${done}/${steps.length}  `}</Text>}
+          <Text dimColor>Esc to stop</Text>
+        </Box>
+        {steps.length > 0 && (
+          <Box flexDirection="column" marginTop={1}>
+            {steps.map(s => (
+              <Box flexDirection="row">
+                <Text color={STEP_COLOR[s.status]} dimColor={s.status === 'pending'}>{`${STEP_MARK[s.status]} `}</Text>
+                <Text bold={s.status === 'active'} dimColor={s.status !== 'active'}>{s.title}</Text>
+                {s.result && s.status !== 'pending' && <Box flexShrink={1}><Text dimColor wrap="truncate-end">{`  ${s.result}`}</Text></Box>}
+              </Box>
+            ))}
           </Box>
-        ))}
+        )}
+        {doingNow && <Text dimColor wrap="truncate-end">{`▸ ${doingNow}`}</Text>}
       </Box>
     )
   })
