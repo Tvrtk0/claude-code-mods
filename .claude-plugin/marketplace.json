@@ -8,51 +8,21 @@
   },
   "plugins": [
     {
-      "name": "readable-width",
-      "source": "./readable-width",
-      "description": "Caps reply and prompt text at 80 columns while code blocks and tables keep the full width, and highlights your own prompts.",
-      "version": "1.2.0"
-    },
-    {
-      "name": "usage-meters",
-      "source": "./usage-meters",
-      "description": "A band above the prompt: context, 5-hour and weekly meters in one frame, with reset times and hover details.",
-      "version": "1.2.1"
-    },
-    {
-      "name": "tool-log",
-      "source": "./tool-log",
-      "description": "A side panel with a live tool log grouped by prompt, changed files with diffs and subagents; folds tool calls in the chat and replaces the spinner with a minimal one.",
-      "version": "1.13.0"
-    },
-    {
-      "name": "turn-details",
-      "source": "./turn-details",
-      "description": "Replaces the 'Brewed for 34s' line with a details toggle that folds the turn's duration, tools and model open in place.",
-      "version": "1.1.0"
-    },
-    {
-      "name": "pr-inbox",
-      "source": "./pr-inbox",
-      "description": "A review inbox for the current repo's open PRs: who is waiting on you, what changed since your review, unresolved threads with their code, one key to open, explain or review.",
-      "version": "0.2.0"
-    },
-    {
-      "name": "ask-mode",
-      "source": "./ask-mode",
-      "description": "A read-only mode for questions: Claude answers and investigates but cannot change files, run state-changing commands or send anything; quick, ask and deep levels.",
-      "version": "1.0.0"
-    },
-    {
-      "name": "reader-quiet",
-      "source": "./reader-quiet",
-      "description": "While Herdr's Claude reader shows this session, the terminal keeps only the prompt, dialogs and spinner.",
-      "version": "0.1.0"
-    },
-    {
       "name": "plan-steps",
       "source": "./plan-steps",
       "description": "Claude keeps a short plan of the request in plain words and wraps up with what it did; Herdr's steps pane shows both.",
+      "version": "0.1.0"
+    },
+    {
+      "name": "process-fold",
+      "source": "./process-fold",
+      "description": "Calm terminal: while Claude works only 'Working' and the plan show; a finished answer leads with its status, headings as labels, your prompt and what is yours to do in cards.",
+      "version": "1.0.0"
+    },
+    {
+      "name": "review-drafts",
+      "source": "./review-drafts",
+      "description": "Review skills hand their drafted PR comments to Herdr's PR view as data; the skill files stay untouched.",
       "version": "0.1.0"
     },
     {
@@ -62,34 +32,10 @@
       "version": "0.1.0"
     },
     {
-      "name": "prompt-queue",
-      "source": "./prompt-queue",
-      "description": "Queue the next prompts while Claude works: a band button or /next, each sent when the turn before it ends.",
-      "version": "0.1.0"
-    },
-    {
-      "name": "image-slim",
-      "source": "./image-slim",
-      "description": "/slim drops the pictures from older messages and keeps every word, to win back context.",
-      "version": "0.1.0"
-    },
-    {
-      "name": "review-drafts",
-      "source": "./review-drafts",
-      "description": "Review skills hand their drafted PR comments to Herdr's PR view as data; the skill files stay untouched.",
-      "version": "0.1.0"
-    },
-    {
       "name": "session-bridge",
       "source": "./session-bridge",
       "description": "One small file per Herdr terminal with its Claude session (id, folder, transcript, model, context), for Herdr's mods to read.",
       "version": "0.1.0"
-    },
-    {
-      "name": "process-fold",
-      "source": "./process-fold",
-      "description": "Calm terminal: while Claude works only 'Working' and the plan show; a finished answer leads with its status, headings as labels, your prompt and what is yours to do in cards.",
-      "version": "1.0.0"
     }
   ]
 }
