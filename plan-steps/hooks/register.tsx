@@ -11,6 +11,21 @@ let state: Record<string, unknown> = {}
 let calls = 0
 let planned = false
 let nudged = false
+// The wrap-up whose next list you dismissed (0): hidden until the next one.
+let hiddenAt = 0
+const readerSeen = { open: false, at: 0 }
+
+// Herdr's reader marks itself open: while it is, it shows the next steps and the band does not.
+async function readerOpen($: EngineInterface) {
+  const now = Date.now()
+  if (now - readerSeen.at < 3000) return readerSeen.open
+  readerSeen.at = now
+  try {
+    const r = await $.process.run(['stat', '-f', '%m', `${home}/.claude/state/reader/${terminal}`], { timeoutMs: 2000 })
+    readerSeen.open = r.exitCode === 0 && now - Number(r.stdout.trim()) * 1000 < 45_000
+  } catch { readerSeen.open = false }
+  return readerSeen.open
+}
 
 const NUDGE = 'This request has no plan yet and is already past one tool call: call mcp__plan-steps__steps now with 2 to 8 short steps (the person watches them to see what is happening), then go on.'
 
@@ -143,8 +158,36 @@ export const register: Register = on => {
     return started
   })
 
-  // The "next:" list is drawn by ask-mode, which owns the band above the prompt, from the plan
-  // file this mod writes (wrap.next): one mod laying out the band keeps its buttons in place.
+  // The wrap-up's next steps, above the prompt once the turn ends: a click or its number fills
+  // the prompt (never sends), 0 hides the list.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const below = await next(e)
+    if (e.surface !== 'terminal' || e.props.hasSurvey || e.props.isWorking || !terminal || !home) return below
+    const options = (state.wrap as { next?: string[] } | undefined)?.next ?? []
+    const wrapAt = Number(state.wrapAt ?? 0)
+    if (!options.length || hiddenAt === wrapAt || (await readerOpen($))) return below
+    const { Box, Button, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        <Box key="next" flexDirection="column" marginTop={1}>
+          <Text dimColor>next:</Text>
+          {options.map((o, i) => (
+            <Box key={`next-${i}`} marginLeft={2}>
+              <Button key={`next-btn-${i}`} plain hotkey={String(i + 1)} onPress={async () => { await $.prompt.fill({ text: o }) }}>
+                <Text>{o}</Text>
+              </Button>
+            </Box>
+          ))}
+          <Box key="next-hide" marginLeft={2}>
+            <Button key="next-btn-0" plain hotkey="0" onPress={() => { hiddenAt = wrapAt; $.ui.invalidate('ui.render') }}>
+              <Text dimColor>dismiss</Text>
+            </Button>
+          </Box>
+        </Box>
+        {below}
+      </Box>
+    )
+  })
 
   // The brief, once, at the end of the system prompt: only where the panel is (Herdr) and only
   // for the conversation that has the tools (not a subagent's).
