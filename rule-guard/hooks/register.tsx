@@ -1,26 +1,18 @@
 import type { EngineInterface, Register } from 'claude-code'
 
+import { type DialogAnswer, denial, type Grant, heard, heardDialog, isAllowed, NOTHING, read } from './policy'
+
 // Holds a Bash call that breaks one of the person's standing rules, with the reason as the
 // tool's answer, so Claude stops and asks instead:
 // - posting to GitHub (comments, reviews, PR create/edit/merge, API writes) or pushing,
-//   unless his last typed message says to (or names comment numbers to post);
+//   unless the person said to do that kind of thing: in a message, with a short "da" to
+//   Claude's question, or in a dialog (see policy.ts);
 // - an em dash in what would be posted or committed;
 // - a commit in a repo with i18n catalogs that changes en.json without all nine catalogs.
-// It reads the command's text, so an alias or a script can slip past: a net, not a lock.
+// It reads the command as a shell would, but not the scripts or aliases it runs: a net, not a lock.
 
-let lastAsk = ''
-
-const POSTS = [
-  /\bgh\s+(pr|issue)\s+(comment|review|create|edit|merge|close|reopen|ready)\b/,
-  /\bgh\s+api\b(?=[^\n]*(\s-X\s*|\s--method[\s=]*)(POST|PATCH|PUT|DELETE))/i,
-  /\bgh\s+api\b(?=[^\n]*\s(-f|-F|--field|--raw-field|--input)\s)/,
-  /\bgh\s+release\s+(create|edit|delete)\b/,
-  /\bgit\s+push\b/,
-]
-// His words for "go ahead and post / push", Croatian and English.
-const SAID_SO = /\b(objavi\w*|po[sš]alji\w*|postaj\w*|posta\w*|post|komentiraj\w*|approv\w*|odobri\w*|pushaj\w*|push\w*|merg\w*|request changes|otvori pr|napravi pr|create (the )?pr|open (the )?pr|send it|go ahead)\b/i
-// Picking drafted comments by number ("1 3 5", "2, 4 i 6") is his say-so for those.
-const NUMBERS = /^\s*(\d+\s*(,|i|and)?\s*)+(sve|all)?\s*$/i
+let grant: Grant = NOTHING
+let lastAnswer = ''
 
 const CATALOGS = ['en', 'el', 'es', 'fr', 'hr', 'it', 'pt', 'pt-BR', 'tr']
 
@@ -39,30 +31,41 @@ async function stagedFiles($: EngineInterface, cmd: string): Promise<string[] | 
 
 export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
-    if (e.origin?.kind === 'composer' || e.origin?.kind === 'bridge') lastAsk = e.text ?? ''
+    if (e.origin?.kind === 'composer' || e.origin?.kind === 'bridge') {
+      grant = heard(grant, e.text ?? '', lastAnswer, Date.now())
+      // A question is answered once.
+      lastAnswer = ''
+    }
     return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) lastAnswer = e.reason === 'answer' ? e.answer : ''
+    return next(e)
+  })
+
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (ran.deny === undefined && !ran.isError && ran.result) grant = heardDialog(grant, ran.result as DialogAnswer, Date.now())
+    return ran
   })
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const cmd = String((e as unknown as { command?: string }).command ?? '')
-    // GraphQL goes through `gh api graphql -f query=…` for reads too: only a mutation posts.
-    const graphql = /\bgh\s+api\s+graphql\b/.test(cmd)
-    const posts = graphql ? /\bmutation\b/.test(cmd) : POSTS.some(re => re.test(cmd))
+    const { actions, outgoing, files } = read(cmd)
 
-    if (posts && !(SAID_SO.test(lastAsk) || NUMBERS.test(lastAsk))) {
-      return { deny: `Held by rule-guard: this posts to GitHub or pushes, and the person's last message does not say to. Show them what it would send and ask first. (${cmd.slice(0, 120)})` }
+    const held = actions.filter(a => !isAllowed(grant, a.need))
+    if (held.length) return { deny: denial(held) }
+
+    // Only what would be posted or committed, not a check or another file beside it.
+    for (const { file, cwd } of files) {
+      const path = /^[/~]/.test(file) || cwd === undefined ? file : `${cwd}/${file}`
+      try {
+        outgoing.push(String(await $.fs.read(path.startsWith('~/') ? `${await $.env.get('HOME')}${path.slice(1)}` : path)))
+      } catch {}
     }
-
-    // What would be posted or committed: the command, and a --body-file / -F file it names.
-    if (posts || /\bgit\s+commit\b/.test(cmd)) {
-      let text = cmd
-      const file = /(--body-file|--message-file|-F)\s+("[^"]+"|'[^']+'|\S+)/.exec(cmd)?.[2]?.replace(/^["']|["']$/g, '')
-      if (file && file !== '-') {
-        try { text += String(await $.fs.read(file)) } catch {}
-      }
-      if (text.includes('—')) {
-        return { deny: 'Held by rule-guard: the text has an em dash (—). The person bans them everywhere; rewrite it with a comma, colon, parentheses or a new sentence.' }
-      }
+    if (outgoing.some(text => text.includes('\u2014'))) {
+      return { deny: 'Held by rule-guard: the text to be posted or committed has an em dash (U+2014). The person bans them everywhere; rewrite it with a comma, colon, parentheses or a new sentence.' }
     }
 
     // A commit touching the English catalog takes all nine with it.
@@ -78,5 +81,10 @@ export const register: Register = on => {
       }
     }
     return next(e)
+  }).catch(($, e, next) => {
+    // A guard that broke must not let a push or a post by.
+    const cmd = String((e as unknown as { command?: string }).command ?? '')
+    if (next.called || !/\b(git\s[^\n]*\bpush|gh\s+(pr|issue|api|release))\b/.test(cmd)) return next(e)
+    return { deny: 'Held by rule-guard: the guard itself failed on this command, which may push or post to GitHub. Tell the person, and do not try again until they answer.' }
   })
 }
